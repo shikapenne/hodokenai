@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ほどけない 本数の計測</title>
+<meta name="claude:search" content="A timing page for a necklace-untangling physics game. It loads heaps of 10 to 80 necklaces, pulls one automatically and measures frames per second and physics time on the viewer's own computer, comparing the current physics with a faster prototype. It looks like a precision instrument with a 3D view of the heap and a results table.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--ink:light-dark(#111,#eceef0);--mute:light-dark(#555a60,#9aa0a6);--line:light-dark(#c9ccd1,#2c2f33);--acc:#ff4f00;--panel:light-dark(#f4f5f6,#1c1e21)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Geist","Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.05;font-weight:500;margin:0 0 8px}
+p{margin:0 0 12px;max-width:70ch}
+.mute{color:var(--mute);font-size:14px}
+.read{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin:16px 0 0}
+.read div{background:var(--panel);padding:10px 14px}
+.read b{display:block;font-size:34px;font-weight:500;line-height:1.1;font-variant-numeric:tabular-nums}
+.read b.hot{color:var(--acc)}
+.read span{font-size:13px;color:var(--mute)}
+#view{position:relative;height:min(52vh,520px);background:#120e22;border:1px solid var(--line);border-top:0}
+#view canvas{width:100%;height:100%;display:block}
+#phase{position:absolute;left:12px;top:10px;color:#f1e8d8;font-size:14px;background:rgba(0,0,0,.35);padding:3px 8px}
+.bar{height:4px;background:var(--line)}.bar i{display:block;height:100%;width:0;background:var(--acc)}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+select,button,label.ck{font:inherit;font-size:16px;min-height:44px;padding:0 14px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px}
+label.ck{display:inline-flex;align-items:center;gap:8px}
+button{cursor:pointer}button.go{background:var(--acc);color:#fff;border-color:var(--acc)}
+button:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:15px}
+th,td{text-align:start;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{font-weight:500;color:var(--mute);font-size:13px}
+td.ok{color:light-dark(#0a7a3c,#46d483)}td.mid{color:light-dark(#a35a00,#ffb547)}td.ng{color:var(--acc)}
+h2{font-size:22px;font-weight:500;margin:28px 0 8px}
+.scroll{overflow-x:auto}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main>
+<h1>ネックレス何本までなめらかに動くか</h1>
+<p>このパソコンで、山にしたネックレスを自動で1本引っぱり、1秒に何コマ動くかを測ります。今の物理計算と、軽くした試作を比べられます。山は計測用の作り物で、本物の面ではありません。</p>
+<div class="read">
+  <div><b id="fps">–</b><span>1秒あたりのコマ数</span></div>
+  <div><b id="phys">–</b><span>物理計算 ms(1コマ)</span></div>
+  <div><b id="draw">–</b><span>描画の準備 ms(1コマ)</span></div>
+  <div><b id="awake">–</b><span>動いている輪</span></div>
+</div>
+<div id="view"><canvas id="c"></canvas><div id="phase">準備中</div></div>
+<div class="bar"><i id="prog"></i></div>
+<div class="ctl">
+  <select id="heap" aria-label="本数"></select>
+  <select id="sim" aria-label="物理計算"><option value="tier">試作+層(上の10本だけ動く)</option><option value="fast">試作(山全体が動く)</option><option value="old">今の計算</option></select>
+  <label class="ck"><input type="checkbox" id="render" checked> 描画する</label>
+  <button id="one" class="go" type="button">この組み合わせで測る</button>
+  <button id="all" type="button">全部まとめて測る</button>
+  <button id="copy" type="button" disabled>結果をコピー</button>
+</div>
+<p class="mute" id="note">「層」は、山の上の10本だけが動けて、その下は次の番まで固定される作りです。1回の計測は約16秒です(置いたまま4秒、上の1本を引っぱる6秒、奥の1本を引っぱる6秒)。測っている間は、ほかのウィンドウを触らないでください。「全部まとめて」は数分かかります。</p>
+<h2>結果</h2>
+<div class="scroll"><table class="stack" id="res"><thead><tr><th>本数</th><th>輪の数</th><th>計算</th><th>描画</th><th>場面</th><th>コマ/秒</th><th>物理 ms 平均 / 遅い時</th><th>判定</th></tr></thead><tbody></tbody></table></div>
+<p class="mute">判定の目安: 55コマ以上「なめらか」、30〜55「まあまあ」、30未満「重い」。物理計算が16ms を超えると、ゲームはスローモーションになります。</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/*SIMS*/
+/*HEAPS*/
+{
+const $ = id => document.getElementById(id);
+const LIFT = 30;
+const METAL = { gold: [0xe0b04a, 1, .28], silver: [0xd4d9e2, 1, .24], rose: [0xe7a68e, 1, .3], pearl: [0xf3ecdf, 0, .22] };
+HEAPS.forEach((h, i) => { const o = document.createElement('option'); o.value = i; o.textContent = h.n + '本(' + h.spec.chains.reduce((a, c) => a + c.links, 0) + '輪)'; $('heap').appendChild(o); });
+$('heap').value = Math.min(1, HEAPS.length - 1);
+function decode(b64) { const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); const i16 = new Int16Array(u8.buffer); return Float32Array.from(i16, v => v / 20); }
+
+// ---- drawing, set up like the game: one instanced mesh per necklace, sun with a 2048 shadow map ----
+const cvs = $('c');
+let renderer = null, scene, camera, meshes = [];
+try {
+  renderer = new THREE.WebGLRenderer({ canvas: cvs, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.setClearColor(0x120e22, 1);
+} catch (e) { renderer = null; $('render').checked = false; $('render').disabled = true; }
+const linkGeo = new THREE.TorusGeometry(2.95, 1.05, 6, 14), pearlGeo = new THREE.SphereGeometry(4.3, 14, 10);
+const mats = {}; const mat = k => mats[k] || (mats[k] = new THREE.MeshStandardMaterial({ color: METAL[k][0], metalness: METAL[k][1], roughness: METAL[k][2] }));
+function buildScene(sim, W, H) {
+  scene = new THREE.Scene(); meshes = [];
+  scene.add(new THREE.HemisphereLight(0xe8ddff, 0x1a1030, 0.9));
+  const sun = new THREE.DirectionalLight(0xfff3dd, 1.6); sun.position.set(-160, 520, -260); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -W / 2 - 40, right: W / 2 + 40, top: H / 2 + 40, bottom: -H / 2 - 40, near: 50, far: 1600 });
+  sun.shadow.bias = -0.0008; scene.add(sun);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshStandardMaterial({ color: 0x2a1f4a, roughness: .95 }));
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+  sim.chains.forEach(c => {
+    const pearl = c.kind === 'pearl';
+    const m = new THREE.InstancedMesh(pearl ? pearlGeo : linkGeo, mat(c.kind), pearl ? c.n : c.n - 1);
+    m.castShadow = m.receiveShadow = true; m.userData = { c, pearl }; scene.add(m); meshes.push(m);
+  });
+  camera = new THREE.PerspectiveCamera(34, 1, 10, 5000);
+  const r = Math.max(W, H) * 0.5; camera.position.set(0, r * 1.9, r * 1.15); camera.lookAt(0, 0, 40);
+  resize();
+}
+function resize() { if (!renderer || !camera) return; const w = cvs.clientWidth, h = cvs.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+new ResizeObserver(resize).observe(cvs);
+const _m = new THREE.Matrix4(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _s = new THREE.Vector3(1.55, 1, 1);
+function sync(sim, W, H) {
+  const { px, py, pz } = sim;
+  for (const m of meshes) {
+    const c = m.userData.c;
+    if (m.userData.pearl) { for (let k = 0; k < c.n; k++) { const i = c.start + k; _m.makeTranslation(px[i] - W / 2, pz[i], py[i] - H / 2); m.setMatrixAt(k, _m); } }
+    else for (let k = 0; k < c.n - 1; k++) {
+      const a = c.start + k, b = a + 1;
+      _x.set(px[b] - px[a], pz[b] - pz[a], py[b] - py[a]); _x.multiplyScalar(1 / (_x.length() || 1));
+      _y.copy(_up).addScaledVector(_x, -_x.dot(_up)); if (_y.lengthSq() < 1e-6) _y.set(1, 0, 0); _y.normalize(); _z.crossVectors(_x, _y);
+      if (k & 1) _m.makeBasis(_x, _y, _z); else { _y.negate(); _m.makeBasis(_x, _z, _y); }
+      _m.scale(_s); _m.setPosition((px[a] + px[b]) / 2 - W / 2, (pz[a] + pz[b]) / 2, (py[a] + py[b]) / 2 - H / 2); m.setMatrixAt(k, _m);
+    }
+    m.instanceMatrix.needsUpdate = true;
+  }
+}
+
+// ---- one test: 4 s still, 6 s pulling the top necklace, 6 s pulling a buried one ----
+const KNAME = { old: '今の計算', fast: '試作', tier: '試作+層' };
+const PHASES = [['置いたまま', 4], ['上の1本を引っぱる', 6], ['奥の1本を引っぱる', 6]];
+let run = null, sim = null, H0 = null, queue = [], results = [];
+function makeSim(h, kind) {
+  const S = kind === 'old' ? SimOld : SimFast;
+  const s = new S(h.W, h.H, h.spec, 1, h._pos || (h._pos = decode(h.pos)));
+  if (kind !== 'old') s.focus = 90;
+  if (kind === 'tier') s.lockTiers(s.topChains(10));
+  return s;
+}
+const movable = (s, i) => !(s.locked && s.locked[s.ci[i]]);
+function topLink(s) { let bi = -1; for (let i = 0; i < s.N; i++) if (movable(s, i) && (bi < 0 || s.pz[i] > s.pz[bi])) bi = i; return s.chains[s.ci[bi]].start; }
+function lowLink(s, cx, cy) { let bi = 0, bd = 1e9; for (let i = 0; i < s.N; i++) { if (!movable(s, i)) continue; const d = Math.hypot(s.px[i] - cx, s.py[i] - cy) + s.pz[i] * 3; if (d < bd) { bd = d; bi = i; } } return bi; }
+function start(hi, kind, draw) {
+  const h = HEAPS[hi]; H0 = h;
+  sim = makeSim(h, kind);
+  for (let f = 0; f < 30; f++) sim.step();
+  if (renderer) buildScene(sim, h.W, h.H);
+  run = { h, kind, draw: draw && !!renderer, phase: -1, t0: 0, rows: [], grab: null };
+  nextPhase(performance.now());
+}
+function nextPhase(now) {
+  if (run.grab) { sim.release(run.grab); run.grab = null; }
+  run.phase++;
+  if (run.phase >= PHASES.length) return finish();
+  if (run.phase === 2) { sim = makeSim(run.h, run.kind); for (let f = 0; f < 30; f++) sim.step(); }
+  if (run.phase > 0) {
+    const i = run.phase === 1 ? topLink(sim) : lowLink(sim, run.h.W / 2, run.h.H / 2);
+    run.grab = sim.setGrab(i, sim.px[i], sim.py[i], sim.pz[i] + LIFT);
+    let dx = sim.px[i] - run.h.W / 2, dy = sim.py[i] - run.h.H / 2; const l = Math.hypot(dx, dy) || 1; run.dir = [dx / l, dy / l];
+  }
+  run.t0 = now; run.phys = []; run.drawT = []; run.frames = []; run.last = now; run.acc = 0; run.steps = 0; run.aw = 0; run.awN = 0;
+  $('phase').textContent = run.h.n + '本・' + KNAME[run.kind] + '・' + PHASES[run.phase][0];
+}
+const st = a => { if (!a.length) return [0, 0]; const s = [...a].sort((x, y) => x - y); return [a.reduce((x, y) => x + y, 0) / a.length, s[Math.floor(s.length * .95)]]; };
+function endPhase(now) {
+  const secs = (now - run.t0) / 1000, [pa, pp] = st(run.phys);
+  const gameFps = run.steps / secs; // physics steps per second = how fast the game itself moves (60 = full speed)
+  const r = { n: run.h.n, links: run.h.spec.chains.reduce((a, c) => a + c.links, 0), kind: run.kind, draw: run.draw, phase: PHASES[run.phase][0], fps: Math.min(run.frames.length / secs, 1e9), gameFps, pa, pp, awake: run.awN ? run.aw / run.awN : 0 };
+  results.push(r); addRow(r);
+}
+function verdict(r) { const f = Math.min(r.fps, r.gameFps); return f >= 55 ? ['なめらか', 'ok'] : f >= 30 ? ['まあまあ', 'mid'] : ['重い', 'ng']; }
+function addRow(r) {
+  const [v, c] = verdict(r), tr = document.createElement('tr');
+  const cells = [r.n + '本', r.links, KNAME[r.kind], r.draw ? 'あり' : 'なし', r.phase, Math.min(r.fps, r.gameFps).toFixed(0), r.pa.toFixed(1) + ' / ' + r.pp.toFixed(1)];
+  cells.forEach(t => { const td = document.createElement('td'); td.textContent = t; tr.appendChild(td); });
+  const td = document.createElement('td'); td.textContent = v; td.className = c; tr.appendChild(td);
+  $('res').tBodies[0].appendChild(tr); $('copy').disabled = false;
+}
+function finish() {
+  run = null; $('phase').textContent = '計測おわり';
+  if (queue.length) { const [hi, k, d] = queue.shift(); setTimeout(() => start(hi, k, d), 400); } else setButtons(false);
+}
+function setButtons(busy) { for (const id of ['one', 'all', 'heap', 'sim', 'render']) $(id).disabled = busy || (id === 'render' && !renderer); }
+let frameN = 0;
+function tick(now) {
+  requestAnimationFrame(tick);
+  if (!run) { if (sim && renderer && scene) { renderer.render(scene, camera); } return; }
+  run.frames.push(now - run.last); run.acc += Math.min(50, now - run.last); run.last = now;
+  // like the game: at most one physics step per shown frame, at 60 steps per second
+  if (run.acc >= 1000 / 60) {
+    run.acc = Math.min(run.acc - 1000 / 60, 1000 / 60);
+    if (run.grab) { const g = run.grab; g.tx = Math.max(10, Math.min(run.h.W - 10, g.tx + run.dir[0] * 2)); g.ty = Math.max(10, Math.min(run.h.H - 10, g.ty + run.dir[1] * 2)); }
+    const t0 = performance.now(); sim.step(); frameN++;
+    if (frameN % 6 === 0) { sim.crossings(); sim.tangleCheck(frameN / 6 % sim.chains.length | 0); } // the game does these every 6th frame
+    run.phys.push(performance.now() - t0); run.steps++;
+    if (run.steps % 10 === 0) { let a = 0; for (let k = 0; k < sim.N; k++) if (sim.rest[k] < 40) a++; run.aw += a; run.awN++; $('awake').textContent = a; }
+  }
+  if (run.draw) { const t1 = performance.now(); sync(sim, run.h.W, run.h.H); renderer.render(scene, camera); run.drawT.push(performance.now() - t1); }
+  const el = (now - run.t0) / 1000, dur = PHASES[run.phase][1];
+  $('prog').style.width = Math.min(100, el / dur * 100) + '%';
+  if (run.frames.length % 15 === 0) {
+    const secs = Math.max(.001, el), [pa] = st(run.phys.slice(-60)), [da] = st(run.drawT.slice(-60));
+    const f = Math.min(run.frames.length / secs, run.steps / secs);
+    $('fps').textContent = f.toFixed(0); $('fps').className = f < 30 ? 'hot' : '';
+    $('phys').textContent = pa.toFixed(1); $('draw').textContent = run.draw ? da.toFixed(1) : '–';
+  }
+  if (el >= dur) { endPhase(now); nextPhase(performance.now()); }
+}
+requestAnimationFrame(tick);
+$('one').onclick = () => { setButtons(true); start(+$('heap').value, $('sim').value, $('render').checked); };
+$('all').onclick = () => {
+  setButtons(true); queue = [];
+  HEAPS.forEach((h, i) => { for (const k of ['tier', 'fast', 'old']) queue.push([i, k, !!renderer]); });
+  const [hi, k, d] = queue.shift(); start(hi, k, d);
+};
+$('copy').onclick = async () => {
+  const ua = navigator.userAgent, cores = navigator.hardwareConcurrency || '?';
+  let gpu = '?'; try { const gl = cvs.getContext('webgl2') || cvs.getContext('webgl'); const ext = gl && gl.getExtension('WEBGL_debug_renderer_info'); if (ext) gpu = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL); } catch (e) {}
+  const txt = ['ほどけない 計測結果', 'ブラウザ: ' + ua, 'CPUの数: ' + cores + ' / GPU: ' + gpu, '本数\t輪\t計算\t描画\t場面\tコマ/秒\t物理ms平均\t物理ms遅い時\t動いている輪の割合',
+    ...results.map(r => [r.n, r.links, r.kind, r.draw ? 'あり' : 'なし', r.phase, Math.min(r.fps, r.gameFps).toFixed(0), r.pa.toFixed(1), r.pp.toFixed(1), r.awake.toFixed(0)].join('\t'))].join('\n');
+  try { await navigator.clipboard.writeText(txt); $('copy').textContent = 'コピーしました'; } catch (e) { $('note').textContent = txt; }
+};
+// show the selected heap before anything runs
+$('heap').onchange = () => { const h = HEAPS[+$('heap').value]; sim = makeSim(h, 'fast'); if (renderer) { buildScene(sim, h.W, h.H); sync(sim, h.W, h.H); } $('phase').textContent = h.n + '本の山'; };
+$('heap').onchange();
+}
+</script>
+</body>
+</html>
